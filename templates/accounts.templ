@@ -1,0 +1,89 @@
+package templates
+
+import (
+	"fmt"
+	"github.com/sammcj/up/internal/models"
+)
+
+func formatMoney(m models.MoneyObject) string {
+	return fmt.Sprintf("$%s %s", m.Value, m.CurrencyCode)
+}
+
+func accountTypeLabel(t models.AccountTypeEnum) string {
+	switch t {
+	case models.AccountTypeSaver:
+		return "Saver"
+	case models.AccountTypeTransactional:
+		return "Spending"
+	case models.AccountTypeHomeLoan:
+		return "Home Loan"
+	default:
+		return string(t)
+	}
+}
+
+func ownershipLabel(t models.OwnershipTypeEnum) string {
+	switch t {
+	case models.OwnershipIndividual:
+		return "Personal"
+	case models.OwnershipJoint:
+		return "2Up"
+	default:
+		return string(t)
+	}
+}
+
+templ Accounts(accounts []models.AccountResource, filterType, filterOwnership string) {
+	@Layout("Accounts", true) {
+		<div class="page-header">
+			<h1>Accounts</h1>
+		</div>
+		<form method="get" action="/accounts" class="filter-form">
+			<div class="filter-group">
+				<label for="type">Account Type</label>
+				<select id="type" name="type">
+					<option value="">All</option>
+					<option value="TRANSACTIONAL" selected?={ filterType == "TRANSACTIONAL" }>Spending</option>
+					<option value="SAVER" selected?={ filterType == "SAVER" }>Saver</option>
+					<option value="HOME_LOAN" selected?={ filterType == "HOME_LOAN" }>Home Loan</option>
+				</select>
+			</div>
+			<div class="filter-group">
+				<label for="ownership">Ownership</label>
+				<select id="ownership" name="ownership">
+					<option value="">All</option>
+					<option value="INDIVIDUAL" selected?={ filterOwnership == "INDIVIDUAL" }>Personal</option>
+					<option value="JOINT" selected?={ filterOwnership == "JOINT" }>2Up</option>
+				</select>
+			</div>
+			<button type="submit" class="btn btn-secondary">Filter</button>
+		</form>
+		if len(accounts) == 0 {
+			<div class="empty-state">
+				<p>No accounts found.</p>
+			</div>
+		} else {
+			<div class="accounts-grid">
+				for _, acc := range accounts {
+					<div class="account-card">
+						<div class="account-header">
+							<h2 class="account-name">{ acc.Attributes.DisplayName }</h2>
+							<span class={ "account-badge", templ.KV("badge-saver", acc.Attributes.AccountType == models.AccountTypeSaver), templ.KV("badge-spending", acc.Attributes.AccountType == models.AccountTypeTransactional), templ.KV("badge-loan", acc.Attributes.AccountType == models.AccountTypeHomeLoan) }>
+								{ accountTypeLabel(acc.Attributes.AccountType) }
+							</span>
+						</div>
+						<div class="account-balance">
+							{ formatMoney(acc.Attributes.Balance) }
+						</div>
+						<div class="account-meta">
+							<span class="ownership-badge">{ ownershipLabel(acc.Attributes.OwnershipType) }</span>
+						</div>
+						<a href={ templ.SafeURL("/accounts/" + acc.ID + "/transactions") } class="btn btn-primary account-action">
+							View Transactions
+						</a>
+					</div>
+				}
+			</div>
+		}
+	}
+}

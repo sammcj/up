@@ -1,0 +1,32 @@
+package templates
+
+templ Login(errorMsg string) {
+	@Layout("Login", false) {
+		<div class="login-container">
+			<h1>Login to Up Bank</h1>
+			<p class="login-info">
+				Enter your Up Bank Personal Access Token to continue.
+				You can get your token from the Up app under Data Sharing &gt; Personal Access Token.
+			</p>
+			if errorMsg != "" {
+				<div class="error-message">
+					{ errorMsg }
+				</div>
+			}
+			<form method="post" action="/login" class="login-form">
+				<div class="form-group">
+					<label for="token">Personal Access Token</label>
+					<input
+						type="password"
+						id="token"
+						name="token"
+						placeholder="up:yeah:xxxxxxxx"
+						required
+						autocomplete="current-password"
+					/>
+				</div>
+				<button type="submit" class="btn btn-primary">Login</button>
+			</form>
+		</div>
+	}
+}

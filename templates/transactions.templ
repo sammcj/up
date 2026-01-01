@@ -1,0 +1,451 @@
+package templates
+
+import (
+	"fmt"
+	"github.com/sammcj/up/internal/models"
+	"strings"
+)
+
+func formatTransactionAmount(m models.MoneyObject) string {
+	return fmt.Sprintf("$%s", m.Value)
+}
+
+func isNegative(m models.MoneyObject) bool {
+	return m.ValueInBaseUnits < 0
+}
+
+func formatDate(t string) string {
+	if len(t) >= 10 {
+		return t[:10]
+	}
+	return t
+}
+
+func getCategoryName(tx models.TransactionResource, categories []models.CategoryResource) string {
+	if tx.Relationships.Category == nil || tx.Relationships.Category.Data == nil {
+		return "-"
+	}
+	catID := tx.Relationships.Category.Data.ID
+	for _, cat := range categories {
+		if cat.ID == catID {
+			return cat.Attributes.Name
+		}
+	}
+	return catID
+}
+
+// contributorColourClass returns a CSS class for contributor colouring
+// Uses a hash of the name for consistent colouring across pages
+func contributorColourClass(name string) string {
+	if name == "Unknown" || name == "" {
+		return "contrib-unknown"
+	}
+	// Simple hash based on name for consistent colouring
+	var hash int
+	for _, c := range name {
+		hash = hash*31 + int(c)
+	}
+	if hash < 0 {
+		hash = -hash
+	}
+	colours := []string{"contrib-1", "contrib-2", "contrib-3", "contrib-4"}
+	return colours[hash%len(colours)]
+}
+
+func buildFilterURL(base string, filters TransactionFilterValues, override map[string]string) string {
+	params := []string{}
+
+	status := filters.Status
+	if v, ok := override["status"]; ok {
+		status = v
+	}
+	if status != "" {
+		params = append(params, "status="+status)
+	}
+
+	since := filters.Since
+	if v, ok := override["since"]; ok {
+		since = v
+	}
+	if since != "" {
+		params = append(params, "since="+since)
+	}
+
+	until := filters.Until
+	if v, ok := override["until"]; ok {
+		until = v
+	}
+	if until != "" {
+		params = append(params, "until="+until)
+	}
+
+	category := filters.Category
+	if v, ok := override["category"]; ok {
+		category = v
+	}
+	if category != "" {
+		params = append(params, "category="+category)
+	}
+
+	search := filters.Search
+	if v, ok := override["search"]; ok {
+		search = v
+	}
+	if search != "" {
+		params = append(params, "search="+search)
+	}
+
+	direction := filters.Direction
+	if v, ok := override["direction"]; ok {
+		direction = v
+	}
+	if direction != "" {
+		params = append(params, "direction="+direction)
+	}
+
+	if len(params) == 0 {
+		return base
+	}
+	return base + "?" + strings.Join(params, "&")
+}
+
+type TransactionFilterValues struct {
+	Status      string
+	Since       string
+	Until       string
+	Category    string
+	Search      string
+	Direction   string // "incoming", "outgoing", or "" for all
+	Contributor string // Filter by contributor name (2Up)
+}
+
+// TxContributorData holds contributor info for transactions view
+type TxContributorData struct {
+	Contributors map[string]string // tx ID -> contributor name
+	UniqueNames  []string          // sorted list of unique contributor names
+	IsJoint      bool              // whether this is a joint (2Up) account
+}
+
+// TransactionsPageData holds all data for the transactions page
+type TransactionsPageData struct {
+	Transactions []models.TransactionResource
+	Categories   []models.CategoryResource
+	Accounts     []models.AccountResource // All accounts for filter dropdown
+	Filters      TransactionFilterValues
+	AccountID    string // Selected account ID (empty = all)
+	AccountName  string // Selected account display name
+	PrevPage     string
+	NextPage     string
+	ContribData  TxContributorData
+}
+
+templ Transactions(data TransactionsPageData) {
+	@Layout("Transactions", true) {
+		<div class="page-header">
+			if data.AccountID != "" {
+				<h1>Transactions - { data.AccountName }</h1>
+			} else {
+				<h1>Transactions</h1>
+			}
+		</div>
+		<form method="get" action="/transactions" class="filter-form filter-form-transactions">
+			<div class="filter-row">
+				<div class="filter-group">
+					<label for="account">Account</label>
+					<select id="account" name="account">
+						<option value="">All Accounts</option>
+						for _, acc := range data.Accounts {
+							<option value={ acc.ID } selected?={ data.AccountID == acc.ID }>
+								{ acc.Attributes.DisplayName }
+								if acc.Attributes.OwnershipType == models.OwnershipJoint {
+									(2Up)
+								}
+							</option>
+						}
+					</select>
+				</div>
+				<div class="filter-group">
+					<label for="status">Status</label>
+					<select id="status" name="status">
+						<option value="">All</option>
+						<option value="SETTLED" selected?={ data.Filters.Status == "SETTLED" }>Settled</option>
+						<option value="HELD" selected?={ data.Filters.Status == "HELD" }>Held</option>
+					</select>
+				</div>
+				<div class="filter-group">
+					<label for="direction">Direction</label>
+					<select id="direction" name="direction">
+						<option value="">All</option>
+						<option value="incoming" selected?={ data.Filters.Direction == "incoming" }>Incoming</option>
+						<option value="outgoing" selected?={ data.Filters.Direction == "outgoing" }>Outgoing</option>
+					</select>
+				</div>
+				<div class="filter-group">
+					<label for="category">Category</label>
+					<select id="category" name="category">
+						<option value="">All Categories</option>
+						for _, cat := range data.Categories {
+							if cat.Relationships.Parent.Data == nil {
+								<optgroup label={ cat.Attributes.Name }>
+									for _, child := range data.Categories {
+										if child.Relationships.Parent.Data != nil && child.Relationships.Parent.Data.ID == cat.ID {
+											<option value={ child.ID } selected?={ data.Filters.Category == child.ID }>
+												{ child.Attributes.Name }
+											</option>
+										}
+									}
+								</optgroup>
+							}
+						}
+					</select>
+				</div>
+				<div class="filter-group">
+					<label for="since">From</label>
+					<input type="date" id="since" name="since" value={ data.Filters.Since }/>
+				</div>
+				<div class="filter-group">
+					<label for="until">To</label>
+					<input type="date" id="until" name="until" value={ data.Filters.Until }/>
+				</div>
+				<div class="filter-group">
+					<label for="search">Search</label>
+					<input type="text" id="search" name="search" placeholder="Description..." value={ data.Filters.Search }/>
+				</div>
+				if data.ContribData.IsJoint && len(data.ContribData.UniqueNames) > 0 {
+					<div class="filter-group">
+						<label for="contributor">Contributor</label>
+						<select id="contributor" name="contributor">
+							<option value="">All Contributors</option>
+							for _, name := range data.ContribData.UniqueNames {
+								<option value={ name } selected?={ data.Filters.Contributor == name }>{ name }</option>
+							}
+						</select>
+					</div>
+				}
+				<div class="filter-actions">
+					<button type="submit" class="btn btn-primary">Apply</button>
+					if data.AccountID != "" {
+						<a href={ templ.SafeURL("/accounts/" + data.AccountID + "/transactions") } class="btn btn-secondary">Clear</a>
+					} else {
+						<a href="/transactions" class="btn btn-secondary">Clear</a>
+					}
+				</div>
+			</div>
+		</form>
+		if len(data.Transactions) == 0 {
+			<div class="empty-state">
+				<p>No transactions found.</p>
+			</div>
+		} else {
+			<div class="table-container">
+				<table class="transactions-table">
+					<thead>
+						<tr>
+							<th>Date</th>
+							<th>Description</th>
+							if data.ContribData.IsJoint {
+								<th>Contributor</th>
+							}
+							<th>Category</th>
+							<th>Status</th>
+							<th class="amount-col">Amount</th>
+						</tr>
+					</thead>
+					<tbody>
+						for _, tx := range data.Transactions {
+							<tr>
+								<td class="date-cell">
+									if tx.Attributes.SettledAt != nil {
+										{ tx.Attributes.SettledAt.Format("2006-01-02") }
+									} else {
+										{ tx.Attributes.CreatedAt.Format("2006-01-02") }
+									}
+								</td>
+								<td class="description-cell">
+									<span class="tx-description">{ tx.Attributes.Description }</span>
+									if tx.Attributes.Message != nil && *tx.Attributes.Message != "" {
+										<span class="tx-message">{ *tx.Attributes.Message }</span>
+									}
+								</td>
+								if data.ContribData.IsJoint {
+									<td class="contributor-cell">
+										if contrib, ok := data.ContribData.Contributors[tx.ID]; ok && contrib != "" {
+											if contrib == "Unknown" {
+												<span
+													class={ "contributor-badge", "contrib-unknown", "contrib-clickable" }
+													data-description={ tx.Attributes.Description }
+													title="Click to create a pattern rule"
+												>
+													{ contrib }
+												</span>
+											} else {
+												<span class={ "contributor-badge", contributorColourClass(contrib) }>
+													{ contrib }
+												</span>
+											}
+										}
+									</td>
+								}
+								<td class="category-cell">{ getCategoryName(tx, data.Categories) }</td>
+								<td class="status-cell">
+									<span class={ "status-badge", templ.KV("status-settled", tx.Attributes.Status == models.TransactionStatusSettled), templ.KV("status-held", tx.Attributes.Status == models.TransactionStatusHeld) }>
+										{ string(tx.Attributes.Status) }
+									</span>
+								</td>
+								<td class={ "amount-cell", templ.KV("amount-negative", isNegative(tx.Attributes.Amount)), templ.KV("amount-positive", !isNegative(tx.Attributes.Amount)) }>
+									{ formatTransactionAmount(tx.Attributes.Amount) }
+								</td>
+							</tr>
+						}
+					</tbody>
+				</table>
+			</div>
+			<div class="pagination">
+				if data.PrevPage != "" {
+					<a href={ templ.SafeURL(data.PrevPage) } class="btn btn-secondary">Previous</a>
+				} else {
+					<span class="btn btn-disabled">Previous</span>
+				}
+				if data.NextPage != "" {
+					<a href={ templ.SafeURL(data.NextPage) } class="btn btn-secondary">Next</a>
+				} else {
+					<span class="btn btn-disabled">Next</span>
+				}
+			</div>
+		}
+		if data.ContribData.IsJoint {
+			<!-- Pattern Rule Modal -->
+			<div id="pattern-modal" class="modal" style="display: none;">
+				<div class="modal-content">
+					<div class="modal-header">
+						<h3>Create Pattern Rule</h3>
+						<button type="button" class="modal-close" id="pattern-modal-close">&times;</button>
+					</div>
+					<div class="modal-body">
+						<p class="section-info">Create a rule to classify transactions containing this pattern.</p>
+						<div class="form-group">
+							<label for="pattern-text">Pattern to match</label>
+							<input type="text" id="pattern-text" placeholder="e.g. SMITH J"/>
+							<span class="form-hint">Matches any transaction containing this text (case-insensitive)</span>
+						</div>
+						<div class="form-group">
+							<label for="pattern-field">Match in field</label>
+							<select id="pattern-field">
+								<option value="description">Description</option>
+								<option value="rawText">Raw Text</option>
+								<option value="message">Message</option>
+							</select>
+						</div>
+						<div class="form-group">
+							<label for="pattern-contributor">Assign to contributor</label>
+							<input type="text" id="pattern-contributor" placeholder="Contributor name..." list="tx-contributor-list"/>
+							<datalist id="tx-contributor-list">
+								for _, name := range data.ContribData.UniqueNames {
+									if name != "Unknown" {
+										<option value={ name }/>
+									}
+								}
+							</datalist>
+						</div>
+					</div>
+					<div class="modal-footer">
+						<button type="button" class="btn btn-secondary" id="pattern-cancel">Cancel</button>
+						<button type="button" class="btn btn-primary" id="pattern-save">Create Rule</button>
+					</div>
+				</div>
+			</div>
+			<script>
+				(function() {
+					// Load 2Up config from localStorage
+					const STORAGE_KEY = 'up_twoup_config';
+					let config = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
+					if (!config.nameMap) config.nameMap = {};
+					if (!config.patternRules) config.patternRules = [];
+
+					// Sync config to cookie so server can read it on next request
+					function syncConfigToCookie() {
+						try {
+							const cookieData = {
+								nameMap: config.nameMap || {},
+								patternRules: config.patternRules || [],
+								selfName: config.selfName || ''
+							};
+							const expires = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toUTCString();
+							document.cookie = 'twoup_config=' + encodeURIComponent(JSON.stringify(cookieData)) + '; expires=' + expires + '; path=/; SameSite=Lax';
+						} catch (e) {
+							console.error('Failed to sync config to cookie:', e);
+						}
+					}
+
+					// Ensure cookie is in sync
+					syncConfigToCookie();
+
+					const urlParams = new URLSearchParams(window.location.search);
+
+					// Handle clicking Unknown badges to create pattern rules
+					const modal = document.getElementById('pattern-modal');
+					const patternInput = document.getElementById('pattern-text');
+					const fieldSelect = document.getElementById('pattern-field');
+					const contributorInput = document.getElementById('pattern-contributor');
+
+					document.querySelectorAll('.contrib-clickable').forEach(function(badge) {
+						badge.style.cursor = 'pointer';
+						badge.addEventListener('click', function() {
+							const desc = this.dataset.description || '';
+							// Extract a reasonable default pattern from the description
+							// Try to get the name part before any bank identifier
+							let pattern = desc;
+							const parenIdx = desc.indexOf(' (');
+							if (parenIdx > 0) {
+								pattern = desc.substring(0, parenIdx);
+							}
+							patternInput.value = pattern;
+							fieldSelect.value = 'description';
+							contributorInput.value = '';
+							modal.style.display = 'flex';
+						});
+					});
+
+					// Modal controls
+					document.getElementById('pattern-modal-close').addEventListener('click', function() {
+						modal.style.display = 'none';
+					});
+					document.getElementById('pattern-cancel').addEventListener('click', function() {
+						modal.style.display = 'none';
+					});
+					document.getElementById('pattern-save').addEventListener('click', function() {
+						const pattern = patternInput.value.trim();
+						const field = fieldSelect.value;
+						const contributor = contributorInput.value.trim();
+
+						if (!pattern || !contributor) {
+							alert('Please enter both a pattern and a contributor name');
+							return;
+						}
+
+						// Add to pattern rules
+						config.patternRules.push({
+							pattern: pattern,
+							field: field,
+							contributor: contributor
+						});
+
+						// Save to localStorage and cookie
+						localStorage.setItem(STORAGE_KEY, JSON.stringify(config));
+						syncConfigToCookie();
+
+						// Reload page - server will read from cookie
+						window.location.reload();
+					});
+
+					// Close modal on outside click
+					modal.addEventListener('click', function(e) {
+						if (e.target === modal) {
+							modal.style.display = 'none';
+						}
+					});
+				})();
+			</script>
+		}
+	}
+}

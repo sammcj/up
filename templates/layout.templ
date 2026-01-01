@@ -1,0 +1,36 @@
+package templates
+
+templ Layout(title string, authenticated bool) {
+	<!DOCTYPE html>
+	<html lang="en">
+		<head>
+			<meta charset="UTF-8"/>
+			<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+			<title>{ title } - Up Bank</title>
+			<link rel="stylesheet" href="/static/style.css"/>
+		</head>
+		<body>
+			<header class="header">
+				<div class="header-content">
+					<a href="/" class="logo">Up Bank</a>
+					if authenticated {
+						<nav class="nav">
+							<a href="/accounts">Accounts</a>
+							<a href="/transactions">Transactions</a>
+							<a href="/twoup">2Up Tools</a>
+						</nav>
+						<form method="post" action="/logout" class="logout-form">
+							<button type="submit" class="btn-link">Logout</button>
+						</form>
+					}
+				</div>
+			</header>
+			<main class="main">
+				{ children... }
+			</main>
+			<footer class="footer">
+				<p>Up Bank Web Interface</p>
+			</footer>
+		</body>
+	</html>
+}

@@ -1,0 +1,384 @@
+package templates
+
+import (
+	"fmt"
+	"github.com/sammcj/up/internal/models"
+	"strconv"
+	"time"
+)
+
+// MonthlyContribution holds contribution data for a specific month
+type MonthlyContribution struct {
+	Month          string // "2024-01" format
+	MonthDisplay   string // "Jan 2024" format
+	Total          int64
+	ExpectedAmount int64
+	Difference     int64
+	TransferCount  int
+}
+
+// ContributionSummary holds calculated contribution data for a partner
+type ContributionSummary struct {
+	Name            string
+	Total           int64
+	Percentage      float64
+	ExpectedPercent float64
+	ExpectedAmount  int64
+	Difference      int64
+	TransferCount   int
+	Monthly         []MonthlyContribution // Per-month breakdown
+}
+
+// CachedTx is the minimal transaction data for client caching
+type CachedTx struct {
+	ID          string `json:"id"`
+	AccountID   string `json:"accountId"`
+	Amount      int64  `json:"amount"`
+	Performer   string `json:"performer"`
+	CreatedAt   string `json:"createdAt"`
+	Description string `json:"description"` // For classification UI
+}
+
+// PatternRule defines a pattern-based contributor matching rule
+type PatternRule struct {
+	Pattern     string `json:"pattern"`
+	Field       string `json:"field"` // "description", "rawText", "message"
+	Contributor string `json:"contributor"`
+}
+
+// TwoUpData holds all data needed for the 2Up tools page
+type TwoUpData struct {
+	Accounts         []models.AccountResource
+	SelectedAccount  *models.AccountResource
+	Contributions    []ContributionSummary
+	GrandTotal       int64
+	Partners         []string
+	Since            string
+	Until            string
+	SplitPartner1    int
+	SplitPartner2    int
+	BalancedSince    string
+	HasJointAccounts bool
+	Transactions     []CachedTx // For client-side caching
+	TransactionsJSON string     // JSON-encoded transactions
+	NameMapJSON      string     // JSON-encoded name mappings from query
+	PatternRulesJSON string     // JSON-encoded pattern rules from query
+	PatternRules     []PatternRule
+	SelfName         string // Name for the API key holder (for internal transfers)
+}
+
+func formatCents(cents int64) string {
+	dollars := float64(cents) / 100
+	return fmt.Sprintf("$%.2f", dollars)
+}
+
+func formatPercent(p float64) string {
+	return fmt.Sprintf("%.1f%%", p)
+}
+
+func monthTransactionsURL(accountID, month string) string {
+	// month is "2024-01" format, need to build date range for the full month
+	// since = first day, until = last day
+	since := month + "-01"
+	// Parse to get last day of month
+	t, _ := time.Parse("2006-01", month)
+	lastDay := t.AddDate(0, 1, -1)
+	until := lastDay.Format("2006-01-02")
+	return fmt.Sprintf("/accounts/%s/transactions?since=%s&until=%s&direction=incoming", accountID, since, until)
+}
+
+func absCents(cents int64) int64 {
+	if cents < 0 {
+		return -cents
+	}
+	return cents
+}
+
+func progressWidth(actual, expected float64) string {
+	if expected <= 0 {
+		return "0"
+	}
+	width := (actual / expected) * 100
+	if width > 100 {
+		width = 100
+	}
+	return fmt.Sprintf("%.0f", width)
+}
+
+templ TwoUp(data TwoUpData) {
+	@Layout("2Up Tools", true) {
+		<div class="page-header">
+			<h1>2Up Split Tools</h1>
+		</div>
+		if !data.HasJointAccounts {
+			<div class="empty-state">
+				<p>No 2Up accounts found. You need a joint account to use these tools.</p>
+				<a href="/accounts" class="btn btn-primary">View Accounts</a>
+			</div>
+		} else {
+			<!-- Contribution Tracker -->
+			<div class="twoup-section">
+				<h2>Contribution Tracker</h2>
+				<form method="get" action="/twoup" class="filter-form twoup-filter">
+					<div class="filter-row">
+						<div class="filter-group">
+							<label for="account">Account</label>
+							<select id="account" name="account">
+								for _, acc := range data.Accounts {
+									<option value={ acc.ID } selected?={ data.SelectedAccount != nil && data.SelectedAccount.ID == acc.ID }>
+										{ acc.Attributes.DisplayName }
+									</option>
+								}
+							</select>
+						</div>
+						<div class="filter-group">
+							<label for="since">From</label>
+							<input type="date" id="since" name="since" value={ data.Since }/>
+						</div>
+						<div class="filter-group">
+							<label for="until">To</label>
+							<input type="date" id="until" name="until" value={ data.Until }/>
+						</div>
+						<input type="hidden" id="form-split1" name="split1" value={ strconv.Itoa(data.SplitPartner1) }/>
+						<input type="hidden" id="form-balanced-since" name="balanced_since" value={ data.BalancedSince }/>
+						<input type="hidden" id="form-name-map" name="name_map" value={ data.NameMapJSON }/>
+						<input type="hidden" id="form-pattern-rules" name="pattern_rules" value={ data.PatternRulesJSON }/>
+						<input type="hidden" id="form-self-name" name="self_name" value={ data.SelfName }/>
+						<div class="filter-actions">
+							<button type="submit" class="btn btn-primary">Update</button>
+						</div>
+					</div>
+				</form>
+				if data.BalancedSince != "" {
+					<div class="balanced-notice">
+						Tracking contributions since balance reset on { data.BalancedSince }
+						<button type="button" id="clear-balanced" class="btn-link">Clear</button>
+					</div>
+				}
+				if len(data.Contributions) == 0 {
+					<div class="empty-state">
+						<p>No contributions found for this period.</p>
+					</div>
+				} else {
+					<div class="contribution-summary">
+						<div class="total-card">
+							<span class="total-label">Total Contributions</span>
+							<span class="total-amount">{ formatCents(data.GrandTotal) }</span>
+						</div>
+					</div>
+					<div class="contribution-cards">
+						for _, contrib := range data.Contributions {
+							<div class="contribution-card" data-contributor={ contrib.Name }>
+								<div class="contrib-header">
+									<span class="contrib-name">{ contrib.Name }</span>
+									<span class="contrib-count">{ strconv.Itoa(contrib.TransferCount) } transfers</span>
+								</div>
+								<div class="contrib-amount">{ formatCents(contrib.Total) }</div>
+								<div class="contrib-progress">
+									<div class="progress-bar">
+										<div class="progress-fill" style={ fmt.Sprintf("width: %s%%", progressWidth(contrib.Percentage, contrib.ExpectedPercent)) }></div>
+									</div>
+									<div class="progress-labels">
+										<span>{ formatPercent(contrib.Percentage) } actual</span>
+										<span>{ formatPercent(contrib.ExpectedPercent) } expected</span>
+									</div>
+								</div>
+								<div class={ "contrib-diff", templ.KV("diff-positive", contrib.Difference > 0), templ.KV("diff-negative", contrib.Difference < 0) }>
+									if contrib.Difference > 0 {
+										+{ formatCents(contrib.Difference) } over
+									} else if contrib.Difference < 0 {
+										{ formatCents(contrib.Difference) } under
+									} else {
+										On target
+									}
+								</div>
+								if len(contrib.Monthly) > 0 && contrib.Difference != 0 {
+									<div class="monthly-breakdown">
+										<div class="monthly-header">Monthly breakdown:</div>
+										<div class="monthly-list">
+											for _, m := range contrib.Monthly {
+												<a
+													href={ templ.SafeURL(monthTransactionsURL(data.SelectedAccount.ID, m.Month)) }
+													class={ "monthly-item", templ.KV("monthly-over", m.Difference > 0), templ.KV("monthly-under", m.Difference < 0) }
+												>
+													<span class="monthly-name">{ m.MonthDisplay }</span>
+													<span class="monthly-diff">
+														if m.Difference > 0 {
+															+{ formatCents(m.Difference) }
+														} else {
+															{ formatCents(m.Difference) }
+														}
+													</span>
+												</a>
+											}
+										</div>
+									</div>
+								}
+							</div>
+						}
+					</div>
+					<div class="balance-actions">
+						<button type="button" id="rename-selected" class="btn btn-primary" style="display: none;">Rename</button>
+						<button type="button" id="classify-unknown" class="btn btn-primary" style="display: none;">Classify Unknown</button>
+						<button type="button" id="merge-selected" class="btn btn-primary" style="display: none;">Merge Selected</button>
+						<button type="button" id="mark-even" class="btn btn-secondary">Mark as Even</button>
+						<span class="action-hint" id="selection-hint">Click contributors to select, then merge or rename</span>
+					</div>
+					<!-- Classification Modal -->
+					<div id="classify-modal" class="modal" style="display: none;">
+						<div class="modal-content">
+							<div class="modal-header">
+								<h3>Classify Unknown Transactions</h3>
+								<button type="button" class="modal-close" id="classify-modal-close">&times;</button>
+							</div>
+							<div class="modal-body">
+								<p class="section-info">Create a rule to classify transactions containing a pattern. Use simple patterns like "SMITH J" - transactions containing this text will be assigned to the contributor.</p>
+								<div class="classify-form">
+									<div class="form-group">
+										<label for="classify-pattern">Pattern to match</label>
+										<input type="text" id="classify-pattern" placeholder="e.g. SMITH J"/>
+										<span class="form-hint">Matches any transaction containing this text (case-insensitive)</span>
+									</div>
+									<div class="form-group">
+										<label for="classify-field">Match in field</label>
+										<select id="classify-field">
+											<option value="description">Description</option>
+											<option value="rawText">Raw Text</option>
+											<option value="message">Message</option>
+										</select>
+									</div>
+									<div class="form-group">
+										<label for="classify-contributor">Assign to contributor</label>
+										<input type="text" id="classify-contributor" placeholder="Contributor name..." list="contributor-suggestions"/>
+										<datalist id="contributor-suggestions"></datalist>
+									</div>
+								</div>
+								<div class="unknown-transactions" id="unknown-tx-list">
+									<p class="section-info">Sample Unknown transactions:</p>
+									<!-- Filled by JS -->
+								</div>
+							</div>
+							<div class="modal-footer">
+								<button type="button" class="btn btn-secondary" id="classify-cancel">Cancel</button>
+								<button type="button" class="btn btn-primary" id="classify-save">Create Rule</button>
+							</div>
+						</div>
+					</div>
+				}
+			</div>
+			<!-- Split Configuration -->
+			<div class="twoup-section">
+				<h2>Split Configuration</h2>
+				<p class="section-info">Set your contribution split ratio and your name for internal transfers. Saved in browser.</p>
+				<div class="split-config" id="split-config">
+					<div class="split-inputs">
+						<div class="split-input">
+							<label>
+								<span class="partner-name" id="partner1-name">
+									if len(data.Partners) >= 1 {
+										{ data.Partners[0] }
+									} else {
+										Partner 1
+									}
+								</span>
+							</label>
+							<div class="input-with-suffix">
+								<input type="number" id="split1" name="split1" value={ strconv.Itoa(data.SplitPartner1) } min="0" max="100"/>
+								<span class="suffix">%</span>
+							</div>
+						</div>
+						<div class="split-input">
+							<label>
+								<span class="partner-name" id="partner2-name">
+									if len(data.Partners) >= 2 {
+										{ data.Partners[1] }
+									} else {
+										Partner 2
+									}
+								</span>
+							</label>
+							<div class="input-with-suffix">
+								<input type="number" id="split2" name="split2" value={ strconv.Itoa(data.SplitPartner2) } min="0" max="100" readonly/>
+								<span class="suffix">%</span>
+							</div>
+						</div>
+						<div class="split-input">
+							<label>Your name (API key holder)</label>
+							<input type="text" id="self-name" placeholder="e.g. $username" value={ data.SelfName }/>
+							<span class="form-hint">Used for "Transfer from Spending/Savings"</span>
+						</div>
+					</div>
+				</div>
+			</div>
+			<!-- Contributor Mappings -->
+			<div class="twoup-section" id="name-aliases-section" style="display: none;">
+				<h2>Contributor Mappings</h2>
+				<p class="section-info">Name mappings and pattern rules for classifying contributors:</p>
+				<div id="name-aliases">
+					<div class="alias-list" id="alias-list"></div>
+				</div>
+			</div>
+			<!-- Split Calculator -->
+			<div class="twoup-section">
+				<h2>Split Calculator</h2>
+				<div class="calculator-form">
+					<div class="calc-input-row">
+						<label for="calc_amount">Amount to split</label>
+						<div class="input-with-prefix">
+							<span class="prefix">$</span>
+							<input type="number" id="calc_amount" step="0.01" min="0" placeholder="0.00"/>
+						</div>
+					</div>
+				</div>
+				<div class="calc-results" id="calc-results">
+					<div class="calc-result-card">
+						<span class="calc-name">
+							<span id="calc-name1">
+								if len(data.Partners) >= 1 {
+									{ data.Partners[0] }
+								} else {
+									Partner 1
+								}
+							</span>
+							(<span id="calc-percent1">{ strconv.Itoa(data.SplitPartner1) }</span>%)
+						</span>
+						<span class="calc-amount" id="calc-amount1">$0.00</span>
+						<button type="button" class="btn-copy" data-target="calc-amount1">Copy</button>
+					</div>
+					<div class="calc-result-card">
+						<span class="calc-name">
+							<span id="calc-name2">
+								if len(data.Partners) >= 2 {
+									{ data.Partners[1] }
+								} else {
+									Partner 2
+								}
+							</span>
+							(<span id="calc-percent2">{ strconv.Itoa(data.SplitPartner2) }</span>%)
+						</span>
+						<span class="calc-amount" id="calc-amount2">$0.00</span>
+						<button type="button" class="btn-copy" data-target="calc-amount2">Copy</button>
+					</div>
+				</div>
+			</div>
+		}
+		<!-- Embed transaction data for caching -->
+		if data.TransactionsJSON != "" {
+			<script id="twoup-data" type="application/json">
+				{
+					templ.Raw(data.TransactionsJSON);
+				}
+			</script>
+		}
+		<script>
+			window.TWOUP_CONFIG = {
+				accountId: { templ.JSONString(func() string { if data.SelectedAccount != nil { return data.SelectedAccount.ID }; return "" }()) },
+				since: { templ.JSONString(data.Since) },
+				until: { templ.JSONString(data.Until) },
+				balancedSince: { templ.JSONString(data.BalancedSince) }
+			};
+		</script>
+		<script src="/static/twoup-cache.js"></script>
+		<script src="/static/twoup.js"></script>
+	}
+}
